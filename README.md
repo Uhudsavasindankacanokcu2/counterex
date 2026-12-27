@@ -38,6 +38,12 @@ flowchart LR
 
 ## Install
 
+Claude Code Marketplace:
+
+```sh
+claude plugin install counterex --marketplace Uhudsavasindankacanokcu2/counterex
+```
+
 Homebrew:
 
 ```sh
