@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 340" fill="none">
+  <rect width="800" height="340" rx="12" fill="#111110" stroke="#2a2a26"/>
+  <rect width="800" height="34" rx="12" fill="#181816"/>
+  <circle cx="20" cy="17" r="5" fill="#f43f5e"/>
+  <circle cx="38" cy="17" r="5" fill="#f59e0b"/>
+  <circle cx="56" cy="17" r="5" fill="#34d399"/>
+  <text x="290" y="21" fill="#9e9b90" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">counterex overflow &amp; model check</text>
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12">
+    <text x="20" y="62" fill="#34d399">$ counterex overflow --width 64 --assume "block_num &gt; 0 &amp;&amp; block_num * 64512 &lt; 1048576" \</text>
+    <text x="36" y="80" fill="#34d399">--assert "no_umul_overflow(block_num, 64512)"</text>
+    <text x="20" y="104" fill="#fda4af">counterex overflow  [COUNTEREXAMPLE]  (u64, 1502 vars, 5184 clauses, 1.42 ms)</text>
+    <text x="20" y="122" fill="#f59e0b">  witness: block_num = 285942997080464 (0x1041041041040)</text>
+    <text x="20" y="156" fill="#34d399">$ counterex check double-spend-toctou</text>
+    <text x="20" y="178" fill="#fda4af">counterex check  [COUNTEREXAMPLE]  model=double_spend_toctou  states=7  (0.04 ms)</text>
+    <text x="20" y="198" fill="#38bdf8">Shortest Counterexample Trace (4 step(s)) - Invariant 'conservation' violated:</text>
+    <text x="20" y="218" fill="#9e9b90">  #0  [init        ] INIT       balance=100, paid_a=0, paid_b=0</text>
+    <text x="20" y="236" fill="#f4f3ee">  #1  [worker_a    ] a_read     pc_a: 0 -&gt; 1, reg_a: 0 -&gt; 100</text>
+    <text x="20" y="254" fill="#f4f3ee">  #2  [worker_b    ] b_read     pc_b: 0 -&gt; 1, reg_b: 0 -&gt; 100</text>
+    <text x="20" y="272" fill="#f4f3ee">  #3  [worker_a    ] a_write    balance: 100 -&gt; 20, paid_a: 0 -&gt; 80</text>
+    <text x="20" y="290" fill="#fda4af">  #4  [worker_b    ] b_write    paid_b: 0 -&gt; 80  (balance+paid_a+paid_b = 180 != 100)</text>
+    <text x="20" y="318" fill="#34d399">Tip: run `counterex html double-spend-toctou -o trace.html` for SVG Actor Swimlane</text>
+  </g>
+</svg>

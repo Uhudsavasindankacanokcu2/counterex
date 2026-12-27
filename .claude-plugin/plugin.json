@@ -1,0 +1,5 @@
+{
+  "name": "counterex",
+  "version": "1.0.0",
+  "description": "Finite-state model checker, CDCL bitvector overflow prover, and AB-BA lock-cycle scanner."
+}

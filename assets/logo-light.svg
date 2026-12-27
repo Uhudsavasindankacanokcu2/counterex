@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 96" fill="none">
+  <rect width="440" height="96" rx="14" fill="#f8f7f3" stroke="#d9d6cc"/>
+  <g transform="translate(22,16) scale(0.5)">
+    <circle cx="32" cy="34" r="12" stroke="#059669" stroke-width="5.5" fill="#ecfdf5"/>
+    <circle cx="96" cy="34" r="12" stroke="#0284c7" stroke-width="5.5" fill="#f0f9ff"/>
+    <circle cx="32" cy="94" r="12" stroke="#059669" stroke-width="5.5" fill="#ecfdf5"/>
+    <circle cx="96" cy="94" r="13" stroke="#e11d48" stroke-width="6" fill="#fff1f2"/>
+    <path d="M44 34H84M32 46V82M44 94H83M41 43L86 85" stroke="#111110" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+  <text x="102" y="48" fill="#111110" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="30" font-weight="700" letter-spacing="-0.5">counterex</text>
+  <text x="103" y="72" fill="#57534e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12.5">CDCL bitvector prover &amp; concurrent model checker</text>
+</svg>

@@ -1,0 +1,16 @@
+[package]
+name = "counterex"
+version = "1.0.0"
+edition = "2021"
+description = "Single-binary finite-state model checker, bit-blasted CDCL bitvector overflow prover, concurrent TOCTOU race explorer, and AB-BA lock-cycle detector in pure Rust"
+license = "MIT"
+repository = "https://github.com/Uhudsavasindankacanokcu2/counterex"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "counterex": {
+      "command": "counterex",
+      "args": ["mcp"]
+    }
+  }
+}
