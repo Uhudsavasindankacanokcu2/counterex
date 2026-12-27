@@ -33,6 +33,12 @@ pub struct Prop {
 }
 
 #[derive(Debug, Clone)]
+pub struct SymmetryGroup {
+    pub name: String,
+    pub slots: Vec<Vec<usize>>, // each slot holds the ordered variable indices belonging to one symmetric actor
+}
+
+#[derive(Debug, Clone)]
 pub struct ModelSpec {
     pub name: String,
     pub vars: Vec<VarDecl>,
@@ -40,6 +46,7 @@ pub struct ModelSpec {
     pub terminal: Option<MExpr>,
     pub invariants: Vec<Prop>,
     pub eventually: Vec<Prop>,
+    pub symmetry_groups: Vec<SymmetryGroup>,
 }
 
 #[derive(Debug, Clone)]
@@ -106,6 +113,7 @@ pub struct CheckReport {
     pub states_explored: usize,
     pub transitions_explored: usize,
     pub max_depth: usize,
+    pub symmetry_groups: usize,
     pub elapsed_ms: f64,
     pub violation: Option<Violation>,
 }
@@ -119,6 +127,7 @@ enum Tok {
     LParen,
     RParen,
     Colon,
+    Comma,
     Semi,
     DotDot,
     Eq,
@@ -235,6 +244,10 @@ fn lex_spec(src: &str) -> Result<Vec<Tok>, String> {
                 out.push(Tok::Colon);
                 i += 1;
             }
+            (b',', _) => {
+                out.push(Tok::Comma);
+                i += 1;
+            }
             (b';', _) => {
                 out.push(Tok::Semi);
                 i += 1;
@@ -349,6 +362,7 @@ impl SpecParser {
         let mut terminal = None;
         let mut invariants = Vec::new();
         let mut eventually = Vec::new();
+        let mut symmetry_groups = Vec::new();
 
         while let Some(tok) = self.peek() {
             if *tok == Tok::RBrace {
@@ -457,6 +471,27 @@ impl SpecParser {
                     }
                     eventually.push(Prop { name: pname, expr });
                 }
+                "symmetry" => {
+                    let gname = self.expect_ident()?;
+                    self.expect(Tok::LBrace)?;
+                    let mut prefixes = Vec::new();
+                    while self.peek() != Some(&Tok::RBrace) && self.peek().is_some() {
+                        if matches!(self.peek(), Some(Tok::Comma | Tok::Semi)) {
+                            self.next();
+                            continue;
+                        }
+                        prefixes.push(self.expect_ident()?);
+                    }
+                    self.expect(Tok::RBrace)?;
+                    if let Some(grp) = build_symmetry_group(&gname, &prefixes, &vars) {
+                        symmetry_groups.push(grp);
+                    } else {
+                        return Err(format!(
+                            "symmetry group '{}' requires >=2 actor prefixes with matching variable schemas",
+                            gname
+                        ));
+                    }
+                }
                 other => return Err(format!("unexpected directive '{}' inside model", other)),
             }
         }
@@ -471,6 +506,7 @@ impl SpecParser {
             terminal,
             invariants,
             eventually,
+            symmetry_groups,
         })
     }
 
@@ -712,7 +748,24 @@ struct Node {
 /// Exhaustively explores the model state space via BFS, returning the guaranteed
 /// shortest counterexample for invariant, domain, deadlock, or liveness violations.
 pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) -> CheckReport {
+    check_model_with_symmetry(spec, max_states, check_deadlock, false)
+}
+
+/// Exhaustively explores the model state space via BFS with optional automatic
+/// homogeneous actor-pool symmetry reduction (in addition to any declared `symmetry` blocks).
+pub fn check_model_with_symmetry(
+    spec: &ModelSpec,
+    max_states: usize,
+    check_deadlock: bool,
+    auto_symmetry: bool,
+) -> CheckReport {
     let start = Instant::now();
+    let mut active_groups = spec.symmetry_groups.clone();
+    if auto_symmetry && active_groups.is_empty() {
+        active_groups = detect_auto_symmetry_groups(&spec.vars);
+    }
+    let sym_count = active_groups.len();
+
     let init_state: Vec<i64> = spec.vars.iter().map(|v| v.init).collect();
     let mut nodes: Vec<Node> = vec![Node {
         state: init_state.clone(),
@@ -720,7 +773,7 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
         depth: 0,
     }];
     let mut visited: HashMap<Vec<i64>, usize> = HashMap::new();
-    visited.insert(init_state, 0);
+    visited.insert(canonicalize_state(&init_state, &active_groups), 0);
 
     let need_edges = !spec.eventually.is_empty();
     let mut adj: Vec<Vec<(usize, usize)>> = if need_edges {
@@ -743,6 +796,7 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
             states_explored: 1,
             transitions_explored: 0,
             max_depth: 0,
+            symmetry_groups: sym_count,
             elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
             violation: Some(Violation {
                 kind: "INVARIANT".to_string(),
@@ -789,6 +843,7 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
                         states_explored: nodes.len(),
                         transitions_explored: transitions,
                         max_depth: max_depth.max(cur_depth + 1),
+                        symmetry_groups: sym_count,
                         elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
                         violation: Some(Violation {
                             kind: "DOMAIN_OVERFLOW".to_string(),
@@ -817,6 +872,7 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
                     states_explored: nodes.len(),
                     transitions_explored: transitions,
                     max_depth: max_depth.max(cur_depth + 1),
+                    symmetry_groups: sym_count,
                     elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
                     violation: Some(Violation {
                         kind: "INVARIANT".to_string(),
@@ -832,7 +888,8 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
                 };
             }
 
-            if let Some(&existing) = visited.get(&next_state) {
+            let canon = canonicalize_state(&next_state, &active_groups);
+            if let Some(&existing) = visited.get(&canon) {
                 if need_edges {
                     adj[u].push((existing, aidx));
                 }
@@ -842,7 +899,7 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
                     continue;
                 }
                 let nid = nodes.len();
-                visited.insert(next_state.clone(), nid);
+                visited.insert(canon, nid);
                 nodes.push(Node {
                     state: next_state,
                     parent: Some((u, aidx)),
@@ -869,6 +926,7 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
                     states_explored: nodes.len(),
                     transitions_explored: transitions,
                     max_depth,
+                    symmetry_groups: sym_count,
                     elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
                     violation: Some(Violation {
                         kind: "DEADLOCK".to_string(),
@@ -895,6 +953,7 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
                     states_explored: nodes.len(),
                     transitions_explored: transitions,
                     max_depth,
+                    symmetry_groups: sym_count,
                     elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
                     violation: Some(viol),
                 };
@@ -912,9 +971,106 @@ pub fn check_model(spec: &ModelSpec, max_states: usize, check_deadlock: bool) ->
         states_explored: nodes.len(),
         transitions_explored: transitions,
         max_depth,
+        symmetry_groups: sym_count,
         elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
         violation: None,
     }
+}
+
+fn build_symmetry_group(
+    name: &str,
+    prefixes: &[String],
+    vars: &[VarDecl],
+) -> Option<SymmetryGroup> {
+    if prefixes.len() < 2 {
+        return None;
+    }
+    let mut slots: Vec<Vec<usize>> = Vec::with_capacity(prefixes.len());
+    let mut expected_schema: Option<Vec<(String, i64, i64, i64)>> = None;
+
+    for pref in prefixes {
+        let under = format!("{}_", pref);
+        let mut pairs: Vec<(String, usize)> = Vec::new();
+        for (i, vd) in vars.iter().enumerate() {
+            if vd.name == *pref {
+                pairs.push((String::new(), i));
+            } else if let Some(suf) = vd.name.strip_prefix(&under) {
+                pairs.push((suf.to_string(), i));
+            }
+        }
+        if pairs.is_empty() {
+            return None;
+        }
+        pairs.sort_by(|a, b| a.0.cmp(&b.0));
+        let schema: Vec<(String, i64, i64, i64)> = pairs
+            .iter()
+            .map(|(suf, idx)| (suf.clone(), vars[*idx].min, vars[*idx].max, vars[*idx].init))
+            .collect();
+        match &expected_schema {
+            None => expected_schema = Some(schema),
+            Some(exp) if exp != &schema => return None,
+            _ => {}
+        }
+        slots.push(pairs.into_iter().map(|(_, idx)| idx).collect());
+    }
+    Some(SymmetryGroup {
+        name: name.to_string(),
+        slots,
+    })
+}
+
+/// Automatically detect homogeneous indexed actor variable families such as
+/// `(w1, w2, w3, w4)` or `(p1_pc, p1_lock)` / `(p2_pc, p2_lock)`.
+pub fn detect_auto_symmetry_groups(vars: &[VarDecl]) -> Vec<SymmetryGroup> {
+    // Group actor prefixes by stem (alphabetic prefix before trailing digits, e.g. "w1" -> stem "w").
+    let mut stems: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for vd in vars {
+        let head = vd.name.split('_').next().unwrap_or(&vd.name);
+        let digit_start = head
+            .bytes()
+            .rposition(|b| !b.is_ascii_digit())
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        if digit_start > 0 && digit_start < head.len() {
+            let stem = head[..digit_start].to_string();
+            let list = stems.entry(stem).or_default();
+            if !list.iter().any(|p| p == head) {
+                list.push(head.to_string());
+            }
+        }
+    }
+
+    let mut groups = Vec::new();
+    for (stem, mut prefixes) in stems {
+        prefixes.sort();
+        if prefixes.len() >= 2 {
+            if let Some(grp) = build_symmetry_group(&stem, &prefixes, vars) {
+                groups.push(grp);
+            }
+        }
+    }
+    groups
+}
+
+fn canonicalize_state(state: &[i64], groups: &[SymmetryGroup]) -> Vec<i64> {
+    if groups.is_empty() {
+        return state.to_vec();
+    }
+    let mut canon = state.to_vec();
+    for grp in groups {
+        let mut tuples: Vec<Vec<i64>> = grp
+            .slots
+            .iter()
+            .map(|idxs| idxs.iter().map(|&i| canon[i]).collect())
+            .collect();
+        tuples.sort();
+        for (slot_idxs, vals) in grp.slots.iter().zip(tuples) {
+            for (&var_idx, v) in slot_idxs.iter().zip(vals) {
+                canon[var_idx] = v;
+            }
+        }
+    }
+    canon
 }
 
 fn first_violated_invariant<'a>(spec: &'a ModelSpec, state: &[i64]) -> Option<&'a Prop> {

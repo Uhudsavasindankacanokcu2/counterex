@@ -1,10 +1,11 @@
-//! 24 built-in deterministic self-tests and state-space + CDCL SAT benchmarks.
+//! 28 built-in deterministic self-tests and state-space + CDCL SAT benchmarks.
 
 use std::time::Instant;
 
 use crate::bv::check_bitvector;
+use crate::import::{import_alloy_to_cx, import_tla_to_cx};
 use crate::mcp::handle_mcp_request;
-use crate::model::{check_model, parse_model_spec};
+use crate::model::{check_model, check_model_with_symmetry, parse_model_spec};
 use crate::report::{
     format_bv_json, format_model_json, format_scan_pr_comment, format_scan_sarif, render_model_html,
 };
@@ -47,6 +48,13 @@ pub fn run_selftest() -> Result<usize, String> {
         ("22_scan_wrap_guard_with_cdcl_witness", t22_scan_wrap_guard),
         ("23_reports_json_sarif_pr_comment_and_html", t23_reports),
         ("24_mcp_jsonrpc_roundtrip", t24_mcp),
+        ("25_import_tla_mutex_race_counterexample", t25_tla_import),
+        ("26_import_alloy_state_machine_check", t26_alloy_import),
+        (
+            "27_symmetry_reduction_collapses_4_worker_pool",
+            t27_symmetry_reduction,
+        ),
+        ("28_mcp_import_and_symmetry_roundtrip", t28_mcp_v11),
     ];
 
     for (name, f) in &cases {
@@ -399,6 +407,158 @@ fn t24_mcp() -> Result<(), String> {
             && r2.contains("counterex_overflow")
             && r3.contains("COUNTEREXAMPLE"),
         "MCP roundtrip failed",
+    )
+}
+
+fn t25_tla_import() -> Result<(), String> {
+    let tla = r#"
+---- MODULE BrokenLock ----
+VARIABLES a_in, b_in, lock
+
+TypeOK ==
+  /\ a_in \in 0..1
+  /\ b_in \in 0..1
+  /\ lock \in 0..1
+
+Init ==
+  /\ a_in = 0
+  /\ b_in = 0
+  /\ lock = 0
+
+A_Enter ==
+  /\ a_in = 0
+  /\ lock = 0
+  /\ a_in' = 1
+  /\ lock' = 0
+  /\ UNCHANGED <<b_in>>
+
+B_Enter ==
+  /\ b_in = 0
+  /\ lock = 0
+  /\ b_in' = 1
+  /\ lock' = 0
+  /\ UNCHANGED <<a_in>>
+
+Next == A_Enter \/ B_Enter
+
+InvMutualExclusion == ~(a_in = 1 /\ b_in = 1)
+====
+"#;
+    let cx = import_tla_to_cx(tla)?;
+    let spec = parse_model_spec(&cx)?;
+    let rep = check_model(&spec, 10_000, false);
+    check(
+        rep.verdict == "COUNTEREXAMPLE"
+            && rep
+                .violation
+                .as_ref()
+                .map(|v| v.property == "InvMutualExclusion")
+                .unwrap_or(false),
+        "TLA+ broken mutex import must yield COUNTEREXAMPLE on InvMutualExclusion",
+    )
+}
+
+fn t26_alloy_import() -> Result<(), String> {
+    let als = r#"
+module transfer_race
+// domain: balance 0..10
+// domain: spent 0..10
+sig State {
+  balance: Int,
+  spent: Int
+}
+pred init {
+  balance = 5
+  spent = 0
+}
+pred withdraw {
+  balance >= 3
+  balance' = balance - 3
+  spent' = spent + 3
+}
+pred double_spend {
+  balance >= 3
+  balance' = balance
+  spent' = spent + 3
+}
+assert no_overspend {
+  spent <= 5
+}
+"#;
+    let cx = import_alloy_to_cx(als)?;
+    let spec = parse_model_spec(&cx)?;
+    let rep = check_model(&spec, 10_000, false);
+    check(
+        rep.verdict == "COUNTEREXAMPLE"
+            && rep
+                .violation
+                .as_ref()
+                .map(|v| v.property == "no_overspend")
+                .unwrap_or(false),
+        "Alloy overspend import must produce COUNTEREXAMPLE",
+    )
+}
+
+fn t27_symmetry_reduction() -> Result<(), String> {
+    let spec_src = r#"model symmetric_pool {
+      var w1: 0..5 = 0
+      var w2: 0..5 = 0
+      var w3: 0..5 = 0
+      var w4: 0..5 = 0
+      action inc1 actor w1 when w1 < 5 { w1 = w1 + 1; }
+      action inc2 actor w2 when w2 < 5 { w2 = w2 + 1; }
+      action inc3 actor w3 when w3 < 5 { w3 = w3 + 1; }
+      action inc4 actor w4 when w4 < 5 { w4 = w4 + 1; }
+      terminal when w1 == 5 && w2 == 5 && w3 == 5 && w4 == 5
+      invariant sum_ok: w1 + w2 + w3 + w4 <= 20
+    }"#;
+    let spec = parse_model_spec(spec_src)?;
+    let full = check_model_with_symmetry(&spec, 50_000, true, false);
+    let sym = check_model_with_symmetry(&spec, 50_000, true, true);
+    // Full state space is 6^4 = 1296; unordered multiset C(6+4-1, 4) = 126 (>10x reduction).
+    check(
+        full.verdict == "VERIFIED"
+            && sym.verdict == "VERIFIED"
+            && full.states_explored == 1296
+            && sym.states_explored == 126
+            && sym.symmetry_groups == 1,
+        &format!(
+            "symmetry reduction mismatch: full={} sym={} groups={}",
+            full.states_explored, sym.states_explored, sym.symmetry_groups
+        ),
+    )?;
+    // Declarative symmetry block syntax also works and still catches invariant violations.
+    let buggy = parse_model_spec(
+        r#"model sym_bug {
+          var a1: 0..3 = 0
+          var a2: 0..3 = 0
+          var a3: 0..3 = 0
+          symmetry pool { a1, a2, a3 }
+          action s1 actor a1 when a1 < 3 { a1 = a1 + 1; }
+          action s2 actor a2 when a2 < 3 { a2 = a2 + 1; }
+          action s3 actor a3 when a3 < 3 { a3 = a3 + 1; }
+          invariant cap: a1 + a2 + a3 <= 4
+        }"#,
+    )?;
+    let brep = check_model(&buggy, 10_000, false);
+    check(
+        brep.verdict == "COUNTEREXAMPLE" && brep.symmetry_groups == 1,
+        "declarative symmetry block must preserve counterexample detection",
+    )
+}
+
+fn t28_mcp_v11() -> Result<(), String> {
+    let r1 = handle_mcp_request(
+        r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"counterex_import","arguments":{"spec":"---- MODULE M ----\nVARIABLES x\nInit == x = 0\nInc == x < 2 /\\ x' = x + 1\nNext == Inc\nInv == x <= 2\n===="}}}"#,
+    )
+    .ok_or("no import resp")?;
+    let r2 = handle_mcp_request(
+        r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"counterex_check","arguments":{"symmetry":true,"spec":"model p { var w1: 0..3 = 0 var w2: 0..3 = 0 action a1 actor w1 when w1 < 3 { w1 = w1 + 1; } action a2 actor w2 when w2 < 3 { w2 = w2 + 1; } terminal when w1 == 3 && w2 == 3 invariant ok: w1 + w2 <= 6 }"}}}"#,
+    )
+    .ok_or("no sym check resp")?;
+    check(
+        r1.contains("model M") && r2.contains("VERIFIED") && r2.contains("symmetry_groups=1"),
+        "MCP counterex_import and symmetry counterex_check roundtrip failed",
     )
 }
 

@@ -4,8 +4,9 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 
 use crate::bv::check_bitvector;
+use crate::import::auto_translate_spec;
 use crate::json::{escape_json, parse_json, JsonVal};
-use crate::model::{check_model, parse_model_spec};
+use crate::model::{check_model_with_symmetry, parse_model_spec};
 use crate::report::{format_bv_text, format_model_text, format_scan_text};
 use crate::scan::{scan_paths, scan_sources};
 use crate::templates::{all_templates, find_template};
@@ -51,7 +52,7 @@ pub fn handle_mcp_request(line: &str) -> Option<String> {
         )),
         "notifications/initialized" => None,
         "tools/list" => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[{{\"name\":\"counterex_overflow\",\"description\":\"Prove or find a bit-exact CDCL SAT counterexample for modular integer overflow and bounds checks over u8/u16/u32/u64 or i8/i16/i32/i64.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"width\":{{\"type\":\"integer\"}},\"signed\":{{\"type\":\"boolean\"}},\"assume\":{{\"type\":\"string\"}},\"assert\":{{\"type\":\"string\"}}}},\"required\":[\"assert\"]}}}},{{\"name\":\"counterex_check\",\"description\":\"Exhaustively model-check a .cx concurrent state machine via BFS and Tarjan SCC liveness to prove invariants or return the shortest race/deadlock counterexample.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"spec\":{{\"type\":\"string\"}},\"max_states\":{{\"type\":\"integer\"}}}}}}}},{{\"name\":\"counterex_scan\",\"description\":\"Scan Rust, Go, C, TS, or Python source code for AB-BA mutex lock cycles, synchronous mutex holds across .await, and wrapping bounds guards with CDCL witnesses.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"code\":{{\"type\":\"string\"}},\"filename\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"counterex_templates\",\"description\":\"List or inspect built-in real-world concurrency and security counterexample templates (e.g. double-spend-toctou, oauth-refresh-race, fencing-token-lock).\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"name\":{{\"type\":\"string\"}}}}}}}}]}}}}",
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[{{\"name\":\"counterex_overflow\",\"description\":\"Prove or find a bit-exact CDCL SAT counterexample for modular integer overflow and bounds checks over u8/u16/u32/u64 or i8/i16/i32/i64.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"width\":{{\"type\":\"integer\"}},\"signed\":{{\"type\":\"boolean\"}},\"assume\":{{\"type\":\"string\"}},\"assert\":{{\"type\":\"string\"}}}},\"required\":[\"assert\"]}}}},{{\"name\":\"counterex_check\",\"description\":\"Exhaustively model-check a .cx, TLA+/PlusCal (.tla), or Alloy (.als) concurrent state machine via BFS, optional symmetry reduction, and Tarjan SCC liveness.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"spec\":{{\"type\":\"string\"}},\"max_states\":{{\"type\":\"integer\"}},\"symmetry\":{{\"type\":\"boolean\"}}}}}}}},{{\"name\":\"counterex_import\",\"description\":\"Translate a TLA+/PlusCal or Alloy finite-state specification into .cx model IR.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"spec\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"counterex_scan\",\"description\":\"Scan Rust, Go, C, TS, or Python source code for AB-BA mutex lock cycles, synchronous mutex holds across .await, and wrapping bounds guards with CDCL witnesses.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"code\":{{\"type\":\"string\"}},\"filename\":{{\"type\":\"string\"}}}}}}}},{{\"name\":\"counterex_templates\",\"description\":\"List or inspect built-in real-world concurrency and security counterexample templates (e.g. double-spend-toctou, oauth-refresh-race, fencing-token-lock).\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"name\":{{\"type\":\"string\"}}}}}}}}]}}}}",
             id_json
         )),
         "tools/call" => {
@@ -110,17 +111,35 @@ fn dispatch_tool(name: &str, args: Option<&JsonVal>) -> Result<String, String> {
                 .and_then(|v| v.as_i64())
                 .unwrap_or(200_000)
                 .clamp(100, 2_000_000) as usize;
-            let spec_text =
+            let symmetry = args
+                .and_then(|a| a.get("symmetry"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let (hint, raw_text) =
                 if let Some(s) = args.and_then(|a| a.get("spec")).and_then(|v| v.as_str()) {
-                    s.to_string()
+                    ("inline", s.to_string())
                 } else if let Some(p) = args.and_then(|a| a.get("path")).and_then(|v| v.as_str()) {
-                    fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?
+                    let body = fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?;
+                    (p, body)
                 } else {
                     return Err("counterex_check requires 'spec' or 'path'".to_string());
                 };
-            let spec = parse_model_spec(&spec_text)?;
-            let rep = check_model(&spec, max_states, true);
+            let cx_text = auto_translate_spec(hint, &raw_text)?;
+            let spec = parse_model_spec(&cx_text)?;
+            let rep = check_model_with_symmetry(&spec, max_states, true, symmetry);
             Ok(format_model_text(&rep))
+        }
+        "counterex_import" => {
+            let (hint, raw_text) =
+                if let Some(s) = args.and_then(|a| a.get("spec")).and_then(|v| v.as_str()) {
+                    ("inline", s.to_string())
+                } else if let Some(p) = args.and_then(|a| a.get("path")).and_then(|v| v.as_str()) {
+                    let body = fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?;
+                    (p, body)
+                } else {
+                    return Err("counterex_import requires 'spec' or 'path'".to_string());
+                };
+            auto_translate_spec(hint, &raw_text)
         }
         "counterex_scan" => {
             if let Some(code) = args.and_then(|a| a.get("code")).and_then(|v| v.as_str()) {

@@ -80,15 +80,18 @@ counterex html double-spend-toctou -o trace.html
 ## Commands
 
 ```text
-counterex check <SPEC.cx|TEMPLATE|-> [--max-states 200000] [--no-deadlock] [--json]
+counterex check <SPEC.cx|FILE.tla|FILE.als|TEMPLATE|-> [--max-states 200000] [--symmetry] [--no-deadlock] [--json]
+counterex import <FILE.tla|FILE.als|-> [-o OUT.cx]
 counterex overflow --assert <EXPR> [--assume <EXPR>...] [--width 8|16|32|64] [--signed] [--json]
 counterex scan <PATH...> [--fail-on low|medium|high|critical] [--format text|json|sarif] [--comment-body]
 counterex templates [--show <ID>] [--fixed] [--verify-all]
-counterex html <SPEC.cx|TEMPLATE> [-o counterex-report.html] [--max-states 200000]
+counterex html <SPEC.cx|FILE.tla|FILE.als|TEMPLATE> [-o counterex-report.html] [--max-states 200000]
 counterex mcp
 counterex selftest
 counterex bench
 ```
+
+`counterex import` and `counterex check` natively accept TLA+/PlusCal (`.tla`) and Alloy (`.als`) finite-state subset specs. Pass `--symmetry` (or declare `symmetry pool { w1, w2, w3, w4 }` inside a `.cx` model) to canonicalize homogeneous actor pools and collapse `N!` symmetric permutations during BFS.
 
 ## Built-in Templates
 
@@ -96,7 +99,7 @@ counterex bench
 
 ## AI Agent Integration (MCP + Plugins)
 
-Start the stdio JSON-RPC 2.0 MCP server (`counterex mcp`) exposing `counterex_overflow`, `counterex_check`, `counterex_scan`, and `counterex_templates`:
+Start the stdio JSON-RPC 2.0 MCP server (`counterex mcp`) exposing `counterex_overflow`, `counterex_check`, `counterex_import`, `counterex_scan`, and `counterex_templates`:
 
 ```json
 {

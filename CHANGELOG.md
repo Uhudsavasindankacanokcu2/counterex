@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.0
+
+- Added TLA+/PlusCal (`.tla`) and Alloy (`.als`) finite-state subset importer (`counterex import`, `counterex_import` MCP, and automatic `.tla`/`.als` translation inside `counterex check` and `counterex html`).
+- Added homogeneous actor-pool symmetry reduction (`--symmetry` auto-detection, declarative `symmetry <name> { p1, p2, ... }` syntax, and `symmetry: true` MCP parameter) collapsing `N!` symmetric state permutations (e.g., `1,296 -> 126` states for a 4-worker pool) with identical safety verdicts.
+- Expanded built-in self-test suite from 24 to 28 deterministic tests.
+
 ## v1.0.0
 
 - Implemented clean-room 2-watched-literal CDCL SAT solver (`src/sat.rs`) with 1-UIP conflict learning, non-chronological backjumping, phase saving, and Luby restarts.

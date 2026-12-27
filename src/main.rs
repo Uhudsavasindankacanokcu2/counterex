@@ -4,8 +4,9 @@ use std::io::{self, Read};
 use std::process;
 
 use counterex::bv::check_bitvector;
+use counterex::import::auto_translate_spec;
 use counterex::mcp::serve_stdio;
-use counterex::model::{check_model, parse_model_spec};
+use counterex::model::{check_model, check_model_with_symmetry, parse_model_spec};
 use counterex::report::{
     format_bv_json, format_bv_text, format_model_json, format_model_text, format_scan_json,
     format_scan_pr_comment, format_scan_sarif, format_scan_text, render_model_html,
@@ -24,18 +25,20 @@ USAGE:
   counterex <COMMAND> [ARGS]
 
 COMMANDS:
-  check <SPEC.cx|TEMPLATE|-> [--max-states 200000] [--no-deadlock] [--json]
+  check <SPEC.cx|FILE.tla|FILE.als|TEMPLATE|-> [--max-states 200000] [--symmetry] [--no-deadlock] [--json]
                         Exhaustively explore all reachable states via BFS + Tarjan SCC liveness
+  import <FILE.tla|FILE.als|-> [-o OUT.cx]
+                        Translate a TLA+/PlusCal or Alloy finite-state specification into .cx IR
   overflow --assert <EXPR> [--assume <EXPR>...] [--width 8|16|32|64] [--signed] [--json]
                         Bit-blast modular integer formula to CDCL SAT to prove safe or emit exact counterexample
   scan <PATH...> [--fail-on low|medium|high|critical] [--format text|json|sarif] [--comment-body]
                         Scan Rust, Go, C, TS, and Python code for AB-BA lock cycles, async locks, and wrapping guards
   templates [--show <ID>] [--fixed] [--verify-all]
                         List, print, or verify all 8 built-in real-world concurrency and security specs
-  html <SPEC.cx|TEMPLATE> [-o counterex-report.html] [--max-states 200000]
+  html <SPEC.cx|FILE.tla|FILE.als|TEMPLATE> [-o counterex-report.html] [--max-states 200000]
                         Emit a zero-CDN dark-mode HTML Actor Swimlane & Counterexample report
   mcp                   Run stdio JSON-RPC 2.0 MCP server
-  selftest              Run 24 built-in deterministic verification tests
+  selftest              Run 28 built-in deterministic verification tests
   bench                 Run BFS state-space and 64-bit CDCL SAT theorem-proving benchmarks
 
 FLAGS:
@@ -63,6 +66,7 @@ fn main() {
 
     let code = match cmd {
         "check" => cmd_check(rest),
+        "import" => cmd_import(rest),
         "overflow" => cmd_overflow(rest),
         "scan" => cmd_scan(rest),
         "templates" => cmd_templates(rest),
@@ -108,18 +112,60 @@ fn load_spec_input(target: &str) -> Result<String, String> {
         io::stdin()
             .read_to_string(&mut buf)
             .map_err(|e| format!("stdin read error: {}", e))?;
-        return Ok(buf);
+        return auto_translate_spec("stdin", &buf);
     }
     if let Some(t) = find_template(target) {
         return Ok(t.spec.to_string());
     }
-    fs::read_to_string(target).map_err(|e| format!("read {}: {}", target, e))
+    let raw = fs::read_to_string(target).map_err(|e| format!("read {}: {}", target, e))?;
+    auto_translate_spec(target, &raw)
+}
+
+fn cmd_import(args: &[String]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut out_path: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--out" if i + 1 < args.len() => {
+                out_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            other if target.is_none() => {
+                target = Some(other.to_string());
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    let Some(t) = target else {
+        eprintln!("usage: counterex import <FILE.tla|FILE.als|-> [-o OUT.cx]");
+        return 2;
+    };
+    let cx = match load_spec_input(&t) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("import error: {}", e);
+            return 1;
+        }
+    };
+    if let Some(op) = out_path {
+        if let Err(e) = fs::write(&op, &cx) {
+            eprintln!("write {}: {}", op, e);
+            return 1;
+        }
+        println!("Wrote translated .cx model to {} ({} bytes).", op, cx.len());
+    } else {
+        print!("{}", cx);
+    }
+    0
 }
 
 fn cmd_check(args: &[String]) -> i32 {
     let mut target: Option<String> = None;
     let mut max_states = 200_000usize;
     let mut check_deadlock = true;
+    let mut auto_symmetry = false;
     let mut as_json = false;
 
     let mut i = 0;
@@ -131,6 +177,10 @@ fn cmd_check(args: &[String]) -> i32 {
             }
             "--no-deadlock" => {
                 check_deadlock = false;
+                i += 1;
+            }
+            "--symmetry" => {
+                auto_symmetry = true;
                 i += 1;
             }
             "--json" => {
@@ -145,7 +195,7 @@ fn cmd_check(args: &[String]) -> i32 {
         }
     }
     let Some(t) = target else {
-        eprintln!("usage: counterex check <SPEC.cx|TEMPLATE|->");
+        eprintln!("usage: counterex check <SPEC.cx|FILE.tla|FILE.als|TEMPLATE|->");
         return 2;
     };
     let text = match load_spec_input(&t) {
@@ -162,7 +212,7 @@ fn cmd_check(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let rep = check_model(&spec, max_states, check_deadlock);
+    let rep = check_model_with_symmetry(&spec, max_states, check_deadlock, auto_symmetry);
     if as_json {
         print!("{}", format_model_json(&rep));
     } else {

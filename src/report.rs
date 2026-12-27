@@ -50,13 +50,19 @@ pub fn format_bv_json(r: &BvCheckResult) -> String {
 }
 
 pub fn format_model_text(r: &CheckReport) -> String {
+    let sym = if r.symmetry_groups > 0 {
+        format!("  symmetry_groups={}", r.symmetry_groups)
+    } else {
+        String::new()
+    };
     let mut out = format!(
-        "counterex check  [{}]  model={}  states={}  transitions={}  max_depth={}  ({:.2} ms)\n",
+        "counterex check  [{}]  model={}  states={}  transitions={}  max_depth={}{}  ({:.2} ms)\n",
         r.verdict,
         r.model_name,
         r.states_explored,
         r.transitions_explored,
         r.max_depth,
+        sym,
         r.elapsed_ms
     );
     if let Some(v) = &r.violation {

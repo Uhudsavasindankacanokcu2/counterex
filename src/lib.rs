@@ -1,4 +1,5 @@
 pub mod bv;
+pub mod import;
 pub mod json;
 pub mod mcp;
 pub mod model;
@@ -13,6 +14,6 @@ mod tests {
     #[test]
     fn selftest_suite_passes() {
         let count = crate::selftest::run_selftest().expect("counterex selftest failed");
-        assert_eq!(count, 24);
+        assert_eq!(count, 28);
     }
 }

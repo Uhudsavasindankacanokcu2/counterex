@@ -9,9 +9,11 @@ Model-check concurrent protocols and scan source repositories for deadlocks and 
 
 ## Quick Commands
 
-- Run a `.cx` model specification or built-in template:
+- Run a `.cx`, TLA+ (`.tla`), or Alloy (`.als`) model specification (with optional actor-pool symmetry reduction):
   ```sh
   counterex check double-spend-toctou
+  counterex check spec.tla --symmetry
+  counterex import spec.als -o spec.cx
   counterex templates --verify-all
   ```
 - Scan a repository for AB-BA lock cycles, async mutex holds, and wrapping bounds guards:
@@ -26,4 +28,4 @@ Model-check concurrent protocols and scan source repositories for deadlocks and 
 
 ## MCP Tools
 
-When running `counterex mcp`, call `counterex_check`, `counterex_overflow`, `counterex_scan`, or `counterex_templates`.
+When running `counterex mcp`, call `counterex_check`, `counterex_import`, `counterex_overflow`, `counterex_scan`, or `counterex_templates`.
