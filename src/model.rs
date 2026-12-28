@@ -2,7 +2,32 @@
 //! shortest counterexample trace reconstruction and Tarjan SCC liveness checking.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Timer(Instant);
+#[cfg(not(target_arch = "wasm32"))]
+impl Timer {
+    fn now() -> Self {
+        Self(Instant::now())
+    }
+    fn elapsed_ms(&self) -> f64 {
+        self.0.elapsed().as_secs_f64() * 1000.0
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+struct Timer;
+#[cfg(target_arch = "wasm32")]
+impl Timer {
+    fn now() -> Self {
+        Self
+    }
+    fn elapsed_ms(&self) -> f64 {
+        0.0
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct VarDecl {
@@ -759,7 +784,7 @@ pub fn check_model_with_symmetry(
     check_deadlock: bool,
     auto_symmetry: bool,
 ) -> CheckReport {
-    let start = Instant::now();
+    let start = Timer::now();
     let mut active_groups = spec.symmetry_groups.clone();
     if auto_symmetry && active_groups.is_empty() {
         active_groups = detect_auto_symmetry_groups(&spec.vars);
@@ -797,7 +822,7 @@ pub fn check_model_with_symmetry(
             transitions_explored: 0,
             max_depth: 0,
             symmetry_groups: sym_count,
-            elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+            elapsed_ms: start.elapsed_ms(),
             violation: Some(Violation {
                 kind: "INVARIANT".to_string(),
                 property: prop.name.clone(),
@@ -844,7 +869,7 @@ pub fn check_model_with_symmetry(
                         transitions_explored: transitions,
                         max_depth: max_depth.max(cur_depth + 1),
                         symmetry_groups: sym_count,
-                        elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+                        elapsed_ms: start.elapsed_ms(),
                         violation: Some(Violation {
                             kind: "DOMAIN_OVERFLOW".to_string(),
                             property: vd.name.clone(),
@@ -873,7 +898,7 @@ pub fn check_model_with_symmetry(
                     transitions_explored: transitions,
                     max_depth: max_depth.max(cur_depth + 1),
                     symmetry_groups: sym_count,
-                    elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+                    elapsed_ms: start.elapsed_ms(),
                     violation: Some(Violation {
                         kind: "INVARIANT".to_string(),
                         property: prop.name.clone(),
@@ -927,7 +952,7 @@ pub fn check_model_with_symmetry(
                     transitions_explored: transitions,
                     max_depth,
                     symmetry_groups: sym_count,
-                    elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+                    elapsed_ms: start.elapsed_ms(),
                     violation: Some(Violation {
                         kind: "DEADLOCK".to_string(),
                         property: "deadlock_free".to_string(),
@@ -954,7 +979,7 @@ pub fn check_model_with_symmetry(
                     transitions_explored: transitions,
                     max_depth,
                     symmetry_groups: sym_count,
-                    elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+                    elapsed_ms: start.elapsed_ms(),
                     violation: Some(viol),
                 };
             }
@@ -972,7 +997,7 @@ pub fn check_model_with_symmetry(
         transitions_explored: transitions,
         max_depth,
         symmetry_groups: sym_count,
-        elapsed_ms: start.elapsed().as_secs_f64() * 1000.0,
+        elapsed_ms: start.elapsed_ms(),
         violation: None,
     }
 }

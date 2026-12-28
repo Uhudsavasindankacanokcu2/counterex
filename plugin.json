@@ -1,6 +1,6 @@
 {
   "name": "counterex",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Single-binary finite-state model checker, bit-blasted CDCL SAT bitvector overflow prover, and AB-BA lock-cycle scanner in pure Rust.",
   "logo": "assets/logo.svg"
 }

@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>counterex Studio | Pure-Rust CDCL Bitvector Prover &amp; Concurrent Model Checker (WASM)</title>
+<meta name="description" content="Prove or break u8..u64 integer bounds checks with a clean-room CDCL SAT solver and model-check concurrent state machines (.cx, TLA+, Alloy) directly in your browser via WebAssembly." />
+<style>
+  :root {
+    --bg: #080c12; --panel: #0e141e; --panel2: #131c29; --border: #202d40;
+    --text: #e6edf7; --muted: #8a9bb5; --accent: #38bdf8;
+    --red: #ef4444; --green: #22c55e; --amber: #f59e0b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); height: 100%; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 16px; border-bottom: 1px solid var(--border); background: #0a0f17; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { font-size: 16px; margin: 0; font-family: var(--mono); }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); font-family: var(--mono); }
+  .pill.pass { background: rgba(34,197,94,0.14); border-color: rgba(34,197,94,0.45); color: #86efac; }
+  .pill.fail { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  button, select, input[type="text"], a.btn {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 6px 10px; border-radius: 6px; font-size: 12px; font-family: var(--mono);
+    cursor: pointer; text-decoration: none;
+  }
+  input[type="text"] { cursor: text; background: #090e16; width: 100%; }
+  button.active { background: #13283c; border-color: var(--accent); color: #e0f2fe; }
+  button.primary { background: #0c2b3d; border-color: #256f96; color: #bae6fd; }
+  button.fix { background: #14321e; border-color: #22c55e; color: #bbf7d0; }
+  main { padding: 14px 16px; max-width: 1320px; margin: 0 auto; }
+  .panel { display: none; }
+  .panel.active { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 960px) { .panel.active { grid-template-columns: 1fr; } }
+  .box { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  label { font-size: 11px; color: var(--muted); font-family: var(--mono); display: block; margin-bottom: 4px; }
+  textarea {
+    width: 100%; min-height: 360px; background: #090e16; color: #dbe7f5; border: 1px solid var(--border);
+    border-radius: 6px; padding: 10px; font-family: var(--mono); font-size: 12px; line-height: 1.5; resize: vertical;
+  }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .card { background: #090e16; border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-family: var(--mono); font-size: 12px; }
+  .step { border-left: 3px solid var(--accent); padding: 6px 10px; margin-bottom: 6px; background: #0a1019; border-radius: 0 6px 6px 0; font-family: var(--mono); font-size: 12px; }
+  .step.cyc { border-left-color: var(--amber); }
+  .ok { color: var(--green); }
+  .err { color: var(--red); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>counterex studio</h1>
+    <span id="status" class="pill">loading counterex.wasm...</span>
+    <span id="timing" class="pill">0 ms</span>
+  </div>
+  <div class="tabs">
+    <button id="tab-bv" class="active" type="button">1. CDCL Overflow Prover</button>
+    <button id="tab-mc" type="button">2. Concurrent Model Checker (.cx / TLA+ / Alloy)</button>
+    <a class="btn" href="https://github.com/Uhudsavasindankacanokcu2/counterex" target="_blank" rel="noopener">GitHub</a>
+  </div>
+</header>
+
+<main>
+  <section id="panel-bv" class="panel active">
+    <div class="box">
+      <div class="row">
+        <select id="bv-preset">
+          <option value="u64_dma">u64 DMA Mul Wraparound (Buggy Guard)</option>
+          <option value="u32_add">u32 offset + len Wraparound (Buggy Guard)</option>
+          <option value="u32_safe">u32 Safe Subtraction Guard (UNSAT Proof)</option>
+          <option value="i32_signed">i32 Signed Addition Overflow</option>
+        </select>
+        <select id="bv-width">
+          <option value="64" selected>64-bit</option>
+          <option value="32">32-bit</option>
+          <option value="16">16-bit</option>
+          <option value="8">8-bit</option>
+        </select>
+        <label style="margin:0;display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" id="bv-signed" /> signed</label>
+        <button id="btn-bv-run" class="primary" type="button">Prove / Break</button>
+      </div>
+      <div>
+        <label for="bv-assume">ASSUME (preconditions / bounds guard):</label>
+        <input type="text" id="bv-assume" />
+      </div>
+      <div>
+        <label for="bv-assert">ASSERT (safety property to prove or refute):</label>
+        <input type="text" id="bv-assert" />
+      </div>
+    </div>
+    <div class="box">
+      <label>CDCL BIT-BLASTED SAT RESULT</label>
+      <div id="bv-out" class="card">Ready.</div>
+    </div>
+  </section>
+
+  <section id="panel-mc" class="panel">
+    <div class="box">
+      <div class="row">
+        <select id="mc-preset">
+          <option value="double-spend-toctou">double-spend-toctou</option>
+          <option value="oauth-refresh-race">oauth-refresh-race</option>
+          <option value="fencing-token-lock">fencing-token-lock</option>
+          <option value="ab-ba-deadlock">ab-ba-deadlock</option>
+          <option value="two-phase-commit">two-phase-commit</option>
+          <option value="u64-dma-wrap">u64-dma-wrap</option>
+          <option value="sliding-window-burst">sliding-window-burst</option>
+          <option value="webhook-idempotency">webhook-idempotency</option>
+        </select>
+        <button id="btn-mc-fixed" class="fix" type="button">Load Fixed Protocol</button>
+        <label style="margin:0;display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" id="mc-sym" checked /> --symmetry</label>
+        <button id="btn-mc-run" class="primary" type="button">Model Check</button>
+      </div>
+      <textarea id="mc-spec" spellcheck="false"></textarea>
+    </div>
+    <div class="box">
+      <label>SHORTEST COUNTEREXAMPLE TRACE / PROOF</label>
+      <div id="mc-out" class="card">Ready.</div>
+    </div>
+  </section>
+</main>
+
+<script>
+const BV_PRESETS = {
+  u64_dma: { w: "64", s: false, assume: "block_num > 0 && block_num * 64512 < 1048576", assert: "no_umul_overflow(block_num, 64512)" },
+  u32_add: { w: "32", s: false, assume: "buf_len == 4096 && offset + len <= buf_len", assert: "no_uadd_overflow(offset, len)" },
+  u32_safe: { w: "32", s: false, assume: "buf_len == 4096 && offset <= buf_len && len <= buf_len - offset", assert: "no_uadd_overflow(offset, len) && offset + len <= buf_len" },
+  i32_signed: { w: "32", s: true, assume: "a > 0 && b > 0", assert: "a + b > 0" }
+};
+
+(async function () {
+  const statusEl = document.getElementById("status");
+  const timingEl = document.getElementById("timing");
+  const tabBv = document.getElementById("tab-bv");
+  const tabMc = document.getElementById("tab-mc");
+  const panelBv = document.getElementById("panel-bv");
+  const panelMc = document.getElementById("panel-mc");
+  const bvPreset = document.getElementById("bv-preset");
+  const bvWidth = document.getElementById("bv-width");
+  const bvSigned = document.getElementById("bv-signed");
+  const bvAssume = document.getElementById("bv-assume");
+  const bvAssert = document.getElementById("bv-assert");
+  const bvOut = document.getElementById("bv-out");
+  const mcPreset = document.getElementById("mc-preset");
+  const mcSym = document.getElementById("mc-sym");
+  const mcSpec = document.getElementById("mc-spec");
+  const mcOut = document.getElementById("mc-out");
+
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  let wasm = null;
+
+  function call(fn, str, ...args) {
+    const b = enc.encode(str);
+    const p = wasm.counterex_alloc_input(b.length);
+    new Uint8Array(wasm.memory.buffer, p, b.length).set(b);
+    const rc = fn(...args);
+    const txt = dec.decode(new Uint8Array(wasm.memory.buffer, wasm.counterex_result_ptr(), wasm.counterex_result_len()).slice());
+    return { rc, txt };
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function runBv() {
+    if (!wasm) return;
+    const t0 = performance.now();
+    const res = call(wasm.counterex_wasm_overflow_json, bvAssume.value + "\n|||\n" + bvAssert.value, parseInt(bvWidth.value, 10), bvSigned.checked ? 1 : 0);
+    const dt = performance.now() - t0;
+    timingEl.textContent = dt.toFixed(2) + " ms (WASM)";
+    if (res.rc !== 0) {
+      statusEl.textContent = "SYNTAX ERROR";
+      statusEl.className = "pill fail";
+      bvOut.innerHTML = '<div class="err">' + esc(res.txt) + "</div>";
+      return;
+    }
+    const d = JSON.parse(res.txt);
+    const isOk = d.verdict === "VERIFIED";
+    statusEl.textContent = d.verdict;
+    statusEl.className = "pill " + (isOk ? "pass" : "fail");
+    const assigns = Object.entries(d.assignment || {}).map(([k, v]) => {
+      const hex = "0x" + BigInt(v).toString(16);
+      return "<div><strong>" + esc(k) + "</strong> = " + esc(v) + " (" + hex + ")</div>";
+    }).join("");
+    bvOut.innerHTML =
+      '<div class="' + (isOk ? "ok" : "err") + '" style="font-size:14px;font-weight:700;margin-bottom:8px;">[' + esc(d.verdict) + "] (" + (d.signed ? "i" : "u") + d.width + ")</div>" +
+      '<div style="color:var(--muted);margin-bottom:8px;">SAT vars: ' + d.sat_vars + " | clauses: " + d.sat_clauses + " | conflicts: " + d.conflicts + "</div>" +
+      (assigns ? '<div style="margin-bottom:8px;"><strong>Exact Bit-Blasted Counterexample Witness:</strong>' + assigns + "</div>" : "") +
+      "<div>" + esc(d.explanation) + "</div>";
+  }
+
+  function runMc() {
+    if (!wasm) return;
+    const t0 = performance.now();
+    const res = call(wasm.counterex_wasm_check_json, mcSpec.value, mcSym.checked ? 1 : 0);
+    const dt = performance.now() - t0;
+    timingEl.textContent = dt.toFixed(2) + " ms (WASM)";
+    if (res.rc !== 0) {
+      statusEl.textContent = "PARSE ERROR";
+      statusEl.className = "pill fail";
+      mcOut.innerHTML = '<div class="err">' + esc(res.txt) + "</div>";
+      return;
+    }
+    const d = JSON.parse(res.txt);
+    const isOk = d.verdict === "VERIFIED";
+    statusEl.textContent = d.verdict;
+    statusEl.className = "pill " + (isOk ? "pass" : "fail");
+    let html = '<div class="' + (isOk ? "ok" : "err") + '" style="font-size:14px;font-weight:700;margin-bottom:6px;">[' + esc(d.verdict) + "] " + esc(d.model_name) + "</div>" +
+      '<div style="color:var(--muted);margin-bottom:10px;">states: ' + d.states_explored + " | transitions: " + d.transitions_explored + " | max_depth: " + d.max_depth + "</div>";
+    if (d.violation) {
+      html += '<div class="err" style="margin-bottom:8px;"><strong>' + esc(d.violation.kind) + ":</strong> " + esc(d.violation.property) + " - " + esc(d.violation.detail) + "</div>";
+      for (const st of (d.violation.trace || [])) {
+        const ch = (st.changes && st.changes.length) ? st.changes.join(", ") : JSON.stringify(st.state);
+        html += '<div class="step' + (st.is_cycle_entry ? " cyc" : "") + '">#' + st.step + " [" + esc(st.actor) + "] <strong>" + esc(st.action) + "</strong> -> " + esc(ch) + "</div>";
+      }
+    } else {
+      html += '<div class="ok">All invariants, deadlock checks, and liveness properties verified across every reachable state.</div>';
+    }
+    mcOut.innerHTML = html;
+  }
+
+  function loadBvPreset(id) {
+    const p = BV_PRESETS[id];
+    bvWidth.value = p.w;
+    bvSigned.checked = p.s;
+    bvAssume.value = p.assume;
+    bvAssert.value = p.assert;
+    runBv();
+  }
+
+  function loadMcPreset(id) {
+    const res = call(wasm.counterex_wasm_template, id);
+    if (res.rc === 0) { mcSpec.value = res.txt; runMc(); }
+  }
+
+  tabBv.addEventListener("click", () => {
+    tabBv.classList.add("active"); tabMc.classList.remove("active");
+    panelBv.classList.add("active"); panelMc.classList.remove("active");
+    runBv();
+  });
+  tabMc.addEventListener("click", () => {
+    tabMc.classList.add("active"); tabBv.classList.remove("active");
+    panelMc.classList.add("active"); panelBv.classList.remove("active");
+    if (!mcSpec.value) loadMcPreset(mcPreset.value); else runMc();
+  });
+  bvPreset.addEventListener("change", () => loadBvPreset(bvPreset.value));
+  document.getElementById("btn-bv-run").addEventListener("click", runBv);
+  mcPreset.addEventListener("change", () => loadMcPreset(mcPreset.value));
+  document.getElementById("btn-mc-fixed").addEventListener("click", () => loadMcPreset(mcPreset.value + ":fixed"));
+  document.getElementById("btn-mc-run").addEventListener("click", runMc);
+
+  try {
+    const resp = await fetch("./counterex.wasm");
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const { instance } = await WebAssembly.instantiate(await resp.arrayBuffer());
+    wasm = instance.exports;
+    loadBvPreset("u64_dma");
+  } catch (e) {
+    statusEl.textContent = "WASM ERROR: " + e.message;
+    statusEl.className = "pill fail";
+  }
+})();
+</script>
+</body>
+</html>

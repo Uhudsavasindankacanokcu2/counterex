@@ -6,6 +6,7 @@
 //! - SAT: exact concrete counterexample assignment in decimal and hex
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use crate::sat::{CdclSolver, Lit, SolveResult};
@@ -867,6 +868,7 @@ pub fn check_bitvector(
     if !matches!(width, 8 | 16 | 32 | 64) {
         return Err(format!("width must be 8, 16, 32, or 64 (got {})", width));
     }
+    #[cfg(not(target_arch = "wasm32"))]
     let start = Instant::now();
     let mut comp = BvCompiler::new(width, signed);
 
@@ -886,7 +888,10 @@ pub fn check_bitvector(
     comp.solver.add_unit(assert_lit.not());
 
     let res = comp.solver.solve(200_000);
+    #[cfg(not(target_arch = "wasm32"))]
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    #[cfg(target_arch = "wasm32")]
+    let elapsed_ms = 0.0;
     let stats = comp.solver.stats();
 
     match res {

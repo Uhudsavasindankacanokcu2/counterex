@@ -15,6 +15,8 @@
 
 # counterex
 
+**[Try Live WebAssembly Formal Verification Studio](https://uhudsavasindankacanokcu2.github.io/counterex/)** (runs 100% locally in your browser via `docs/counterex.wasm`, zero backend)
+
 Single-binary, zero-dependency Rust formal verification engine for everyday systems engineering and AI coding agents:
 
 - **Bit-Exact Modular Integer & Overflow Theorem Prover (`counterex overflow`):** Clean-room 2-watched-literal CDCL SAT solver (`src/sat.rs`) with 1-UIP conflict learning and bit-blasted arithmetic/comparison/shift circuits (`src/bv.rs`) over `u8`, `u16`, `u32`, `u64`, and signed `i8`..`i64`. Either proves `UNSAT` mathematically across all `2^(W*k)` inputs or emits a concrete crashing assignment in milliseconds.
